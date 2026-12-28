@@ -1,0 +1,52 @@
+namespace light
+
+priv fn reply(mut index: bloodlight.Index, request: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if request.starts_with("+") || request.starts_with("-") {
+        let path = "${request[1..request.len()]}"
+        if !bloodlight.valid(path) {
+            std.sys.Stdio.write_out("! invalid path\n")?
+        } else if request.starts_with("+") {
+            let _ = bloodlight.insert(mut index,path)
+        } else {
+            let _ = bloodlight.remove(mut index,path)
+        }
+    } else {
+        let smart = request.starts_with("~")
+        let cut: u64 = if smart || request.starts_with("?") { 1 } else { 0 }
+        let q = "${request[cut..request.len()]}"
+        let hits = if smart { bloodlight.suggest(index,q,8) } else { bloodlight.search(index,q,8) }
+        for i in 0..hits.len() {
+            std.sys.Stdio.write_out("${hits[i].path}\n")?
+        }
+    }
+    std.sys.Stdio.write_out(".\n")?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let index = bloodlight.build(std.sys.Fs.read_text("names")?)?
+    std.sys.Stdio.write_out("ready\n")?
+    let line: Vec<u8> = []
+    let buf = std.bytes.Bytes.new()
+    loop {
+        buf.clear()
+        if std.sys.Stdio.read_in(mut buf)? == 0 { break }
+        for i in 0..buf.len() {
+            if buf.byte(i) != 10 {
+                if line.len() < 4099 { line.push(buf.byte(i)) }
+                continue
+            }
+            if line.len() > 4098 {
+                std.sys.Stdio.write_out("! too long\n.\n")?
+            } else {
+                let s = line.to_str()?
+                let end = if s.ends_with("\r") { s.len()-1 } else { s.len() }
+                if end > 4097 {
+                    std.sys.Stdio.write_out("! too long\n.\n")?
+                } else {
+                    reply(mut index,s[0..end])?
+                }
+            }
+            line.clear()
+        }
+    }
+}

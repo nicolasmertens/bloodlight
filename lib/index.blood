@@ -1,0 +1,162 @@
+/// A file name index. The caller owns discovery, access and file contents.
+namespace bloodlight
+
+pub struct Index {
+    priv paths: str
+    priv keys: str
+    priv path_at: Vec<u32>
+    priv key_at: Vec<u32>
+    priv masks: Vec<u64>
+    priv columns: Vec<Vec<u64>>
+    priv dead: u64
+}
+
+pub struct Hit {
+    pub path: str
+    pub score: u64
+}
+
+pub fn empty() -> Index {
+    let columns: Vec<Vec<u64>> = []
+    for _ in 0..256u64 { columns.push([]) }
+    Index { columns: move columns, paths: "", keys: "", path_at: [0], key_at: [0], masks: [], dead: 0 }
+}
+
+pub fn count(index: Index) -> u64 { index.masks.len() - index.dead }
+
+/// The last bit marks a deleted row. Every live candidate gets a literal check.
+priv fn signature(key: str) -> u64 {
+    let bits: u64 = 0
+    for i in 1..key.len() {
+        let hash = (key.byte(i-1).to_u64()*31 + key.byte(i).to_u64()) % 63
+        bits = bits | (1u64 << hash)
+    }
+    bits
+}
+
+priv fn folded(s: str) -> str {
+    if s.is_ascii() { return s.ascii_lower_str() }
+    s.lower()
+}
+
+pub fn valid(path: str) -> bool {
+    if path.len() == 0 || path.len() > 4096 || path.starts_with("/") || path.ends_with("/") { return false }
+    if path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") { return false }
+    if path.ends_with("/.") || path.ends_with("/..") || path.contains("/./") || path.contains("/../") || path.contains("//") { return false }
+    for i in 0..path.len() {
+        if path.byte(i) < 32 || path.byte(i) == 127 { return false }
+    }
+    true
+}
+
+priv fn key_for(path: str) -> str {
+    let start = (path.rfind("/") ?? path.len())
+    if start == path.len() { return folded(path) }
+    let name = "${path[start+1..path.len()]}"
+    if name.is_ascii() { return name.ascii_lower_str() }
+    name.lower()
+}
+
+priv fn path_of(index: Index, id: u64) -> view str {
+    index.paths[index.path_at[id].to_u64()..index.path_at[id+1].to_u64()]
+}
+
+priv fn key_of(index: Index, id: u64) -> view str {
+    index.keys[index.key_at[id].to_u64()..index.key_at[id+1].to_u64()]
+}
+
+// Each word of a column covers 64 rows. Slots 0..127 represent byte
+// pairs, 128..191 filename starts, and 192..255 word starts.
+priv fn pair(a: u8, b: u8) -> u64 {
+    (a.to_u64()*11 + b.to_u64()) % 128
+}
+
+priv fn append(mut index: Index, path: view str, key: view str) -> bool {
+    if index.paths.len()+path.len() > 4294967295 || index.keys.len()+key.len() > 4294967295 { return false }
+    index.paths.push(path)
+    index.keys.push(key)
+    index.path_at.push(index.paths.len().to_u32())
+    index.key_at.push(index.keys.len().to_u32())
+    let id = index.masks.len()
+    let block = id / 64
+    let flag = 1u64 << (id % 64)
+    if id % 64 == 0 {
+        for col in mut index.columns { col.push(0) }
+    }
+    let head = 128 + key.byte(0).to_u64()%64
+    index.columns[head][block] = index.columns[head][block] | flag
+    for i in 1..key.len() {
+        let a = key.byte(i-1)
+        let b = key.byte(i)
+        let slot = pair(a,b)
+        index.columns[slot][block] = index.columns[slot][block] | flag
+        if boundary(a) {
+            let word = 192 + b.to_u64()%64
+            index.columns[word][block] = index.columns[word][block] | flag
+        }
+    }
+    index.masks.push(signature(key))
+    true
+}
+
+/// Build from UTF-8 paths, one per line. Use unique paths for the bulk load.
+/// Blank lines are ignored. Invalid paths reject the complete manifest.
+pub fn build(manifest: str) -> Index fails { std.Malformed } {
+    let index = empty()
+    index.paths.reserve(manifest.len())
+    index.keys.reserve(manifest.len())
+    let estimate = manifest.len()/24 + 1
+    index.path_at.reserve(estimate)
+    index.key_at.reserve(estimate)
+    index.masks.reserve(estimate)
+    for col in mut index.columns { col.reserve(estimate/64+1) }
+    let start: u64 = 0
+    while start < manifest.len() {
+        let newline = manifest.find_byte_in(start,manifest.len(),10)
+        let end = if newline > start && manifest.byte(newline-1) == 13 { newline-1 } else { newline }
+        if end > start {
+            let path = "${manifest[start..end]}"
+            if !valid(path) { fail std.Malformed { at: start } }
+            if !append(mut index,path,key_for(path)) { fail std.Malformed { at: start } }
+        }
+        start = newline+1
+    }
+    index
+}
+
+pub fn insert(mut index: Index, path: str) -> bool {
+    if !valid(path) { return false }
+    let key = key_for(path)
+    let bits = signature(key)
+    for i in 0..index.masks.len() {
+        if index.masks[i] == bits && path_of(index,i) == path { return false }
+    }
+    append(mut index,path,key)
+}
+
+/// Preserve the order of survivors while reclaiming the space of deleted rows.
+pub fn compact(mut index: Index) {
+    if index.dead == 0 { return }
+    let fresh = empty()
+    for i in 0..index.masks.len() {
+        if index.masks[i] != std.u64.MAX {
+            assert append(mut fresh,path_of(index,i),key_of(index,i))
+        }
+    }
+    index = move fresh
+}
+
+pub fn remove(mut index: Index, path: str) -> bool {
+    if !valid(path) { return false }
+    let bits = signature(key_for(path))
+    let changed = false
+    for i in 0..index.masks.len() {
+        if index.masks[i] == bits && path_of(index,i) == path {
+            index.masks[i] = std.u64.MAX
+            index.dead += 1
+            changed = true
+        }
+    }
+    if index.dead >= 64 && index.dead * 4 >= index.masks.len() { compact(mut index) }
+    changed
+}

@@ -1,0 +1,8 @@
+.blood/
+.blood-*/
+.DS_Store
+.env*
+*.key
+*.pem
+build/
+__pycache__/

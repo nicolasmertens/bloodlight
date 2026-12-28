@@ -1,0 +1,141 @@
+namespace bloodlight
+
+@derive(Copy)
+priv struct Row { id: u64, score: u64 }
+
+priv fn boundary(c: u8) -> bool {
+    c == 45 || c == 95 || c == 32 || c == 46
+}
+
+priv fn rank(key: str, q: str) -> u64 {
+    if key == q { return 5 }
+    if key.starts_with(q) {
+        if key.byte(q.len()) == 46 { return 4 }
+        return 3
+    }
+    let pos = key.find(q) ?? 0
+    if pos == 0 { return 0 }
+    if boundary(key.byte(pos-1)) { return 2 }
+    1
+}
+
+/// Restricted Damerau distance <= 1 on an ASCII word.
+priv fn close_word(word: str, q: str) -> bool {
+    if word.len()+1 < q.len() || q.len()+1 < word.len() || !word.is_ascii() { return false }
+    let i: u64 = 0
+    while i < word.len() && i < q.len() && word.byte(i) == q.byte(i) { i += 1 }
+    if i == word.len() || i == q.len() { return true }
+    if word.len() > q.len() { return word[i+1..word.len()] == q[i..q.len()] }
+    if word.len() < q.len() { return word[i..word.len()] == q[i+1..q.len()] }
+    if word[i+1..word.len()] == q[i+1..q.len()] { return true }
+    i+1 < q.len() && word.byte(i) == q.byte(i+1) && word.byte(i+1) == q.byte(i)
+        && word[i+2..word.len()] == q[i+2..q.len()]
+}
+
+priv fn nearby(key: str, q: str) -> bool {
+    let start: u64 = 0
+    for i in 0..key.len() {
+        if boundary(key.byte(i)) {
+            if close_word(key[start..i],q) { return true }
+            start = i+1
+        }
+    }
+    close_word(key[start..key.len()],q)
+}
+
+priv fn offer(mut rows: Vec<Row>, id: u64, score: u64, limit: u64) {
+    let at = rows.len()
+    while at > 0 && rows[at-1].score < score { at -= 1 }
+    if at >= limit { return }
+    let row = Row { id, score }
+    if rows.len() < limit { rows.push(row) }
+    let k = rows.len()-1
+    while k > at {
+        rows[k] = rows[k-1]
+        k -= 1
+    }
+    rows[at] = row
+}
+
+priv fn collect(index: Index, rows: Vec<Row>) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    for i in 0..rows.len() {
+        hits.push(Hit { path: "${path_of(index,rows[i].id)}", score: rows[i].score })
+    }
+    hits
+}
+
+/// Literal, case-insensitive basename search. Results own their path strings.
+/// For equal scores, manifest order wins. The limit is capped at 100.
+pub fn search(index: Index, query: str, limit: u64) -> Vec<Hit> {
+    if limit == 0 || query.len() == 0 { return [] }
+    let q = folded(query)
+    let rows: Vec<Row> = []
+    let cap = std.num.min(limit,100)
+    let head = q.byte(0).to_u64()%64
+    let slots: Vec<u64> = []
+    // A long literal needs no more than a handful of filters. Always
+    // verify the complete query before returning a hit.
+    for i in 1..std.num.min(9,q.len()) { slots.push(pair(q.byte(i-1),q.byte(i))) }
+    for pass in 0..3u64 {
+        for block in 0..index.columns[0].len() {
+            let candidates = if pass == 0 { index.columns[128+head][block] }
+                else if pass == 1 { index.columns[192+head][block] }
+                else { std.u64.MAX }
+            if candidates == 0 { continue }
+            for i in 0..slots.len() {
+                candidates = candidates & index.columns[slots[i]][block]
+                if candidates == 0 { break }
+            }
+            while candidates != 0 {
+                let id = block*64 + candidates.trailing_zeros()
+                candidates = candidates & (candidates-1)
+                if id >= index.masks.len() || index.masks[id] == std.u64.MAX { continue }
+                if pass == 0 && rows.len() == cap && rows[cap-1].score >= 3 {
+                    let len = (index.key_at[id+1] - index.key_at[id]).to_u64()
+                    if len < q.len() || (len > q.len() && index.keys.byte(index.key_at[id].to_u64()+q.len()) != 46) { continue }
+                }
+                let score = rank(key_of(index,id),q)
+                if (pass == 0 && score >= 3) || (pass == 1 && score == 2) || (pass == 2 && score == 1) {
+                    offer(mut rows,id,score,cap)
+                    if pass > 0 && rows.len() == cap { return collect(index,rows) }
+                }
+            }
+        }
+        if rows.len() == cap { break }
+    }
+    collect(index,rows)
+}
+
+/// Try an exact substring first, then all words in any order, or one typo
+/// in a single ASCII word. Never blend suggestions into literal results.
+pub fn suggest(index: Index, query: str, limit: u64) -> Vec<Hit> {
+    let q = folded(query.trim())
+    let direct = search(index,q,limit)
+    if direct.len() > 0 || limit == 0 || q.len() == 0 { return direct }
+    let terms = q.split_whitespace()
+    if terms.len() == 1 && (q.len() < 5 || q.len() > 64 || !q.is_ascii()) { return [] }
+    if terms.len() == 1 {
+        for i in 0..q.len() {
+            if !std.text.is_ascii_alnum(q.byte(i)) { return [] }
+        }
+    }
+    let cap = std.num.min(limit,100)
+    let rows: Vec<Row> = []
+    let bits: u64 = 0
+    for i in 0..terms.len() { bits = bits | signature(terms[i]) }
+    for id in 0..index.masks.len() {
+        if index.masks[id] == std.u64.MAX { continue }
+        if terms.len() == 1 {
+            if nearby(key_of(index,id),q) { offer(mut rows,id,0,cap) }
+        } else {
+            if (index.masks[id] & bits) != bits { continue }
+            let matches = for i in 0..terms.len() {
+                if !key_of(index,id).contains(terms[i]) { break false }
+            } else { true }
+            if matches { offer(mut rows,id,0,cap) }
+        }
+        if rows.len() == cap { break }
+    }
+    collect(index,rows)
+}

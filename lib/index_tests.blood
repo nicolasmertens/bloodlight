@@ -1,0 +1,70 @@
+namespace bloodlight
+
+test "exact, stem, prefix, word and substring in stable order" {
+    let c = build("Redrose\nSea-Rose.txt\nRosemary\nA/rose.txt\nB/rose.txt\nRose\n") ?? empty()
+    let hits = search(c,"rOsE",8)
+    assert hits.len() == 6
+    assert hits[0].path == "Rose"
+    assert hits[1].path == "A/rose.txt"
+    assert hits[2].path == "B/rose.txt"
+    assert hits[3].path == "Rosemary"
+    assert hits[4].path == "Sea-Rose.txt"
+    assert hits[5].path == "Redrose"
+    assert search(c,"rose",1).len() == 1
+    assert search(c,"rose",0).len() == 0
+    assert search(c,"",8).len() == 0
+}
+
+test "folding and independent basenames" {
+    let c = build("Blue/CAFÉ.txt\r\nRed/Café.txt\n鳥.png") ?? empty()
+    assert search(c,"café",8).len() == 2
+    assert search(c,"Blue",8).len() == 0
+    assert search(c,"鳥",8)[0].path == "鳥.png"
+    assert search(c,"absent",8).len() == 0
+}
+
+test "edits, compaction, owned results" {
+    let c = empty()
+    assert insert(mut c,"old/Orchid.md")
+    assert !insert(mut c,"old/Orchid.md")
+    let prior = search(c,"orchid",8)
+    assert remove(mut c,"old/Orchid.md")
+    assert !remove(mut c,"old/Orchid.md")
+    assert insert(mut c,"new/Orchid.md")
+    compact(mut c)
+    assert count(c) == 1
+    assert prior[0].path == "old/Orchid.md"
+    assert search(c,"orchid",8)[0].path == "new/Orchid.md"
+    for i in 0..200u64 {
+        assert insert(mut c,"tmp/$i")
+        assert remove(mut c,"tmp/$i")
+    }
+    assert count(c) == 1
+    assert search(c,"orchid",8)[0].path == "new/Orchid.md"
+}
+
+test "suggestions are a fallback" {
+    let c = build("Sunrise sketch.txt\nSunset.txt\n") ?? empty()
+    assert suggest(c,"sunrse",8)[0].path == "Sunrise sketch.txt"
+    assert suggest(c,"sunrisee",8)[0].score == 0
+    assert suggest(c,"sunirse",8)[0].score == 0
+    assert suggest(c,"sunrize",8)[0].score == 0
+    assert suggest(c,"sketch sun",8)[0].score == 0
+    assert suggest(c,"sunn",8).len() == 0
+    assert suggest(c,"+Sunrise",8).len() == 0
+    assert suggest(c,"sun",8).len() == 2
+    assert suggest(c,"sun",8)[0].score > 0
+    assert suggest(c,"   ",8).len() == 0
+}
+
+test "relative paths and CRLF" {
+    assert !valid("x/../y")
+    assert !valid("/usr/test")
+    assert !valid("x/.")
+    assert !valid(".")
+    assert !valid("a\nb")
+    assert !valid("a//b")
+    assert valid(".notes")
+    let c = build("\n\r\nQ.txt\r\n") ?? empty()
+    assert count(c) == 1
+}
