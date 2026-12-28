@@ -82,7 +82,7 @@ The example reads a UTF-8 file named `names` in its working directory. Send one 
 
 ## Test and measure
 
-Run `./test.sh` with Python 3.9+ and Blood on PATH. It checks the library and compares the release worker against a separate brute-force ranking implementation, including mixed additions and deletions at 64-row boundaries. It also checks the Python example, invalid requests and independent sessions.
+Run `./test.sh` with Python 3.9+ and Blood on PATH. It checks the library and compares the release worker against a separate brute-force ranking implementation, including mixed additions and deletions at 64-row boundaries. It checks suggestions against independently generated one-edit word sets. Other cases cover the Python example, independent sessions, the 4096-byte UTF-8 boundary, oversized commands and interrupted input.
 
 See [measurements and limitations](benchmarks/README.md) for a reproducible synthetic workload. Contributions with small generated examples are welcome. Keep personal filenames and private logs out of reports.
 
