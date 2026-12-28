@@ -28,6 +28,24 @@ printf '?aurora\n~auorra\n+Notes/Comet.md\n?comet\n-Notes/Comet.md\n?comet\n' | 
 
 Expect a `ready` line and a dot on its own line after each response. The example uses only the supplied synthetic filenames. End input to stop the worker. Changes last for the current process.
 
+## Try the Python example
+
+The standard-library [Python client](examples/python_client.py) starts your locally built worker once, then reuses the same index. No package installation is needed. From the repository root after building the CLI, run `python3 examples/python_client.py build/light` or try this in Python 3.9+.
+
+```python
+from pathlib import Path
+from examples.python_client import open_index
+
+names = ["Archive/Aurora.md", "Field notes/Iceland/Aurora.md"]
+with open_index(Path("build/light"), names) as index:
+    print(index.search("auroar", suggest=True))  # finds both notes
+    index.insert("Studio/Orchid.txt")
+    print(index.search("orchid"))  # ['Studio/Orchid.txt']
+    index.remove("Studio/Orchid.txt")
+```
+
+The example writes only the supplied names to a temporary manifest. It never opens the files they describe. Calls are synchronous. Use one caller per session and a trusted local build.
+
 ## Embed the library
 
 Copy the `lib` directory into your Blood workspace as a member alongside your app. In the app's package manifest add `deps: [Dep { name: "bloodlight", caps: [] }]`. The CLI in this repo is a working consumer. This function needs no host services.
@@ -64,7 +82,7 @@ The example reads a UTF-8 file named `names` in its working directory. Send one 
 
 ## Test and measure
 
-Run `./test.sh` with Python 3.10+ and Blood on PATH. It checks the library and compares the release worker against a separate brute-force ranking implementation, including mixed additions and deletions at 64-row boundaries.
+Run `./test.sh` with Python 3.9+ and Blood on PATH. It checks the library and compares the release worker against a separate brute-force ranking implementation, including mixed additions and deletions at 64-row boundaries. It also checks the Python example, invalid requests and independent sessions.
 
 See [measurements and limitations](benchmarks/README.md) for a reproducible synthetic workload. Contributions with small generated examples are welcome. Keep personal filenames and private logs out of reports.
 

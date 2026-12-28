@@ -1,6 +1,6 @@
 # Measuring Bloodlight
 
-Build the example first, then run one or both workloads with Python 3.10+ on macOS or Linux.
+Build the example first, then run one or both workloads with Python 3.9+ on macOS or Linux.
 
 ```sh
 python3 benchmarks/measure.py build/light --size 1000000

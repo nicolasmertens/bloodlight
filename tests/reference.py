@@ -80,7 +80,9 @@ def exercise(exe, count, seed):
         lines = iter(run.stdout.decode("utf-8").split("\n"))
         if next(lines) != "ready":
             raise AssertionError("Missing readiness response")
-        for request, want in zip(commands, truth, strict=True):
+        if len(commands) != len(truth):
+            raise AssertionError("Mismatched command and expected reply counts")
+        for request, want in zip(commands, truth):
             actual = []
             for line in lines:
                 if line == ".":
