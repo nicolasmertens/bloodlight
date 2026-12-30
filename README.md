@@ -1,5 +1,7 @@
 # Bloodlight
 
+[![BloodPkg](https://bloodpkg.org/badge/nicolasmertens/bloodlight.svg)](https://bloodpkg.org/pkg/nicolasmertens/bloodlight/)
+
 A small, in-memory filename search library written in [Blood](https://github.com/anomalyco/blood). Give it relative paths. It returns ranked matches with the original spelling and folder intact.
 
 ```text
